@@ -14,6 +14,19 @@ internal static class Workshop
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
 
+    internal static string? FindSteamCmd()
+    {
+        var directories = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator);
+        foreach (var entry in directories.Prepend(AppContext.BaseDirectory))
+        {
+            var directory = entry.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(directory)) continue;
+            var executable = Path.Combine(directory, "steamcmd.exe");
+            if (File.Exists(executable)) return Path.GetFullPath(executable);
+        }
+        return null;
+    }
+
     private static async Task<JsonDocument> GetDetails(IReadOnlyList<string> ids, CancellationToken cancellationToken = default)
     {
         var fields = new List<KeyValuePair<string, string>> { new("itemcount", ids.Count.ToString()) };

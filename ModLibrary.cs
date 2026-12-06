@@ -18,6 +18,7 @@ internal sealed class ModLibrary(string game, string steam, string config)
 {
     internal const string AppId = "294100";
     internal static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
+    private static readonly string[] GameExecutables = ["RimWorld.exe", "RimWorldWin64.exe"];
     internal static string DefaultConfig => Path.GetFullPath(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         @"..\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config\ModsConfig.xml"));
@@ -58,8 +59,19 @@ internal sealed class ModLibrary(string game, string steam, string config)
         return null;
     }
 
-    internal static bool IsGame(string path) => File.Exists(Path.Combine(path, "RimWorldWin64.exe"));
-    internal static bool GameRunning() => Process.GetProcessesByName("RimWorldWin64").Select(p => { p.Dispose(); return true; }).Any();
+    internal static bool IsGame(string path) => GameExecutables.Any(executable => File.Exists(Path.Combine(path, executable)));
+
+    internal static bool GameRunning()
+    {
+        foreach (var executable in GameExecutables)
+        {
+            var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
+            foreach (var process in processes) process.Dispose();
+            if (processes.Length > 0) return true;
+        }
+        return false;
+    }
+
     private static string GameVersion(string path)
     {
         var file = Path.Combine(path, "Version.txt");

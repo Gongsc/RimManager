@@ -118,12 +118,49 @@ public partial class MainWindow
         var steam = AddField("Steam.exe（留空自动检测）", settings.Steam, "Steam.exe|steam.exe");
         var config = AddField("ModsConfig.xml（留空使用默认位置）", settings.Config, "XML 文件|*.xml");
         var cmd = AddField("SteamCMD.exe（用于下载工坊更新）", settings.SteamCmd, "SteamCMD.exe|steamcmd.exe");
+        var detectionStatus = new TextBlock { Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed };
+        detectionStatus.SetResourceReference(StyleProperty, "Secondary");
+        form.Children.Add(detectionStatus);
+        AddAction(buttons, "自动检测", () =>
+        {
+            var detectedSteam = ModLibrary.FindSteam();
+            var steamExists = File.Exists(detectedSteam);
+            var steamForGame = steamExists || string.IsNullOrWhiteSpace(steam.Text) ? detectedSteam : steam.Text.Trim();
+            string? detectedGame = null;
+            string? gameError = null;
+            try { detectedGame = ModLibrary.FindGame(steamForGame); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                gameError = $"无法检测 RimWorld：{ex.Message}";
+            }
+
+            var defaultConfig = ModLibrary.DefaultConfig;
+            var missing = new List<string>();
+            void Fill(TextBox input, string? path, string label)
+            {
+                if (path is null) missing.Add(label);
+                else input.Text = path;
+            }
+            Fill(game, detectedGame, "RimWorld");
+            Fill(steam, steamExists ? detectedSteam : null, "Steam.exe");
+            Fill(config, File.Exists(defaultConfig) ? defaultConfig : null, "ModsConfig.xml");
+            Fill(cmd, Workshop.FindSteamCmd(), "SteamCMD.exe");
+            detectionStatus.Text = missing.Count switch
+            {
+                0 => "已填入检测到的路径。",
+                4 => "未检测到任何路径。",
+                _ => $"已填入检测到的路径。未检测到：{string.Join("、", missing)}。"
+            };
+            if (gameError is not null) detectionStatus.Text += $"\n{gameError}";
+            detectionStatus.Visibility = Visibility.Visible;
+        });
         AddAction(buttons, "取消", () => dialog.DialogResult = false).IsCancel = true;
         var save = AddAction(buttons, "保存", () =>
         {
             if (game.Text.Trim().Length > 0 && !ModLibrary.IsGame(game.Text.Trim()))
             {
-                MessageBox.Show(dialog, "所选目录中找不到 RimWorldWin64.exe。");
+                MessageBox.Show(dialog, "所选目录中找不到 RimWorld.exe 或 RimWorldWin64.exe。");
                 return;
             }
             if (!CanDiscard(dialog)) return;
