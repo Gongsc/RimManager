@@ -76,8 +76,9 @@
             </DockPanel>
         </Border>
 
-        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0" Padding="12,9">
-            <Grid>
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Outline}" BorderThickness="0,1,0,0" Padding="12,7"
+                SnapsToDevicePixels="True">
+            <Grid MinHeight="40">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.2*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
@@ -92,9 +93,12 @@
                                  AutomationProperties.Name="模组更新检查进度"/>
                 </StackPanel>
                 <Label Grid.Column="1" Content="Steam 启动参数" Foreground="{DynamicResource SecondaryText}" Target="{Binding ElementName=Arguments}" VerticalAlignment="Center"/>
-                <TextBox x:Name="Arguments" Grid.Column="2" Tag="可留空" Margin="4,0,8,0"/>
-                <Button Grid.Column="3" Content="应用配置" Margin="0,0,8,0" Click="ApplyClick"/>
-                <Button x:Name="LaunchButton" Grid.Column="4" Content="启动游戏" Tag="&#xE768;" Style="{StaticResource PrimaryButton}" Click="Launch"/>
+                <TextBox x:Name="Arguments" Grid.Column="2" Tag="可留空" Margin="4,0,8,0"
+                         MinHeight="36" VerticalAlignment="Center"/>
+                <Button Grid.Column="3" Content="应用配置" Margin="0,0,8,0" Click="ApplyClick"
+                        MinHeight="36" VerticalAlignment="Center"/>
+                <Button x:Name="LaunchButton" Grid.Column="4" Content="启动游戏" Tag="&#xE768;" Style="{StaticResource PrimaryButton}" Click="Launch"
+                        MinHeight="36" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 

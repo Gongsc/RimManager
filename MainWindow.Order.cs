@@ -230,7 +230,7 @@ public partial class MainWindow
         if (changes.Count == 0) { Status.Text = "当前顺序已满足排序规则。"; return; }
         if (!ConfirmText("自动排序预览", string.Join("\n", changes), "采用排序", changes.Count > skipped.Count)) return;
         order = next;
-        MarkChanged();
+        Refresh();
     });
 
     internal sealed record OrderFile(int Version, string[] Mods);
@@ -263,6 +263,6 @@ public partial class MainWindow
         if (!ConfirmText("导入排序", info, missing.Count == 0 ? "导入" : "忽略缺失并导入", available.Count > 0)) return;
         if (order.SequenceEqual(available, Ids)) return;
         order = available;
-        MarkChanged();
+        Refresh();
     });
 }

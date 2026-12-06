@@ -21,8 +21,10 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, Task<BitmapSource?>> listIcons = new(Ids);
     private List<Mod> mods = [];
     private List<string> order = [];
+    private List<string> appliedOrder = [];
     private ModOrdering ordering = new([], "");
-    private bool dirty, rendering;
+    private bool rendering;
+    private bool HasPendingChanges => !order.SequenceEqual(appliedOrder, Ids);
     private ListBoxItem? Selection => (Active.SelectedItem ?? Inactive.SelectedItem) as ListBoxItem;
     private Mod? SelectedMod => Selection?.Tag is string id ? ordering.Find(id) : null;
 
@@ -87,7 +89,7 @@ public partial class MainWindow : Window
             return;
         }
         var nextLibrary = new ModLibrary(game, steam,
-            string.IsNullOrWhiteSpace(settings.Config) ? ModLibrary.DefaultConfig : settings.Config);
+            string.IsNullOrWhiteSpace(settings.Config) ? ModLibrary.DefaultConfig : settings.Config, settings.LocalMods);
         var nextMods = nextLibrary.Scan();
         var nextOrder = nextLibrary.ReadOrder();
         library = nextLibrary;
@@ -95,7 +97,7 @@ public partial class MainWindow : Window
         mods = ApplyKinds(nextMods);
         ordering = new(mods, library.Version);
         order = nextOrder;
-        dirty = false;
+        appliedOrder = [.. nextOrder];
         GameLabel.Text = library.Version.Length == 0 ? "RimWorld" : $"RimWorld {library.Version}";
         UpdateKinds();
         Refresh(order.Take(1), Active);
@@ -116,6 +118,20 @@ public partial class MainWindow : Window
     private static string[] SelectedIds(ListBox list) => list.Items.Cast<ListBoxItem>()
         .Where(row => row.IsSelected && row.Visibility == Visibility.Visible).Select(row => (string)row.Tag).ToArray();
 
+    private HashSet<string> PendingMods()
+    {
+        var appliedIds = appliedOrder.ToHashSet(Ids);
+        var currentIds = order.ToHashSet(Ids);
+        var pending = new HashSet<string>(appliedIds, Ids);
+        pending.SymmetricExceptWith(currentIds);
+
+        // Compare relative positions among the mods that stayed enabled.
+        var appliedCommon = appliedOrder.Where(currentIds.Contains).ToArray();
+        var currentCommon = order.Where(appliedIds.Contains);
+        pending.UnionWith(currentCommon.Where((id, index) => !Ids.Equals(id, appliedCommon[index])));
+        return pending.Select(id => ordering.Find(id)?.Id ?? id).ToHashSet(Ids);
+    }
+
     private void Refresh(IEnumerable<string>? selected = null, ListBox? destination = null)
     {
         destination ??= Active.SelectedItems.Count > 0 ? Active : Inactive;
@@ -123,29 +139,32 @@ public partial class MainWindow : Window
         rendering = true;
         Active.Items.Clear();
         Inactive.Items.Clear();
+        var hasPendingChanges = HasPendingChanges;
+        var pending = hasPendingChanges ? PendingMods() : new HashSet<string>(Ids);
         var active = order.Select(ordering.Find).OfType<Mod>().ToHashSet();
         var inactive = mods.Where(m => !active.Contains(m)).ToList();
         var activeIssues = ordering.AllIssues(order);
         for (var i = 0; i < order.Count; i++)
         {
             var id = order[i];
+            var mod = ordering.Find(id);
             activeIssues.TryGetValue(id, out var issues);
-            Active.Items.Add(Row(id, ordering.Find(id), i + 1, issues));
+            Active.Items.Add(Row(id, mod, i + 1, issues, pending.Contains(mod?.Id ?? id)));
         }
         foreach (var mod in inactive.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             if (Kinds.SelectedItem is string kind && kind != "全部类型" && kind != mod.Kind) continue;
             var search = Search.Text.Trim();
             if (!MatchesSearch(mod.Id, mod, search)) continue;
-            Inactive.Items.Add(Row(mod.Id, mod, null, null));
+            Inactive.Items.Add(Row(mod.Id, mod, null, null, pending.Contains(mod.Id)));
         }
         ApplyActiveSearch();
         foreach (ListBoxItem row in destination.Items)
             if (row.Visibility == Visibility.Visible && selectedIds.Contains((string)row.Tag)) row.IsSelected = true;
         rendering = false;
         InactiveTitle.Text = $"未启用模组 · {inactive.Count}";
-        LaunchButton.Content = dirty ? "应用并启动" : "启动游戏";
-        Status.Text = dirty ? "加载顺序有待应用的更改。" : $"已启用 {order.Count} 项 · 未启用 {inactive.Count} 项";
+        LaunchButton.Content = hasPendingChanges ? "应用并启动" : "启动游戏";
+        Status.Text = hasPendingChanges ? "加载顺序有待应用的更改。" : $"已启用 {order.Count} 项 · 未启用 {inactive.Count} 项";
         ShowDetails();
         QueueWires();
     }
@@ -159,7 +178,7 @@ public partial class MainWindow : Window
 
     private static string DisplayKind(string kind) => kind == "未分类" ? "-" : kind;
 
-    private ListBoxItem Row(string id, Mod? mod, int? index, List<string>? issues)
+    private ListBoxItem Row(string id, Mod? mod, int? index, List<string>? issues, bool pending)
     {
         var grid = new Grid { MinHeight = 32 };
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(index.HasValue ? 52 : 0) });
@@ -201,7 +220,10 @@ public partial class MainWindow : Window
         kindLabel.SetResourceReference(StyleProperty, "Secondary");
         Grid.SetColumn(kindLabel, 3);
         grid.Children.Add(kindLabel);
-        return new() { Tag = id, Content = grid, ToolTip = string.Join("\n", new[] { mod?.Name ?? id, warning, incompatible ? "版本不兼容" : null }.OfType<string>()) };
+        var row = new ListBoxItem { Tag = id, Content = grid, ToolTip = string.Join("\n", new[]
+            { mod?.Name ?? id, pending ? "待应用" : null, warning, incompatible ? "版本不兼容" : null }.OfType<string>()) };
+        if (pending) AutomationProperties.SetItemStatus(row, "待应用");
+        return row;
     }
 
     private void ShowSelection(object sender, SelectionChangedEventArgs e)
@@ -377,7 +399,7 @@ public partial class MainWindow : Window
         next.InsertRange(order.Take(insertion).Count(id => !moving.Contains(id)), ids);
         if (order.SequenceEqual(next, Ids)) return;
         order = next;
-        MarkChanged(ids, Active);
+        Refresh(ids, Active);
     }
 
     private void DisableMods(string[] ids)
@@ -398,10 +420,9 @@ public partial class MainWindow : Window
         if (affected.Count > 0 && MessageBox.Show(this, "停用后，以下已启用模组将缺少前置。\n" + string.Join("、", affected) +
             "\n继续停用？", "停用模组", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         order = remaining;
-        MarkChanged(removing.Select(id => ordering.Find(id)?.Id ?? id), Inactive);
+        Refresh(removing.Select(id => ordering.Find(id)?.Id ?? id), Inactive);
         if (skippedCore) Status.Text = "已停用所选模组，Core 保持启用。";
     }
-    private void MarkChanged(IEnumerable<string>? ids = null, ListBox? destination = null) { dirty = true; Refresh(ids, destination); }
     private void ScanAgain(object sender, RoutedEventArgs e) => Guard(() => { if (CanDiscard()) Reload(); });
     private void RestoreBackup(object sender, RoutedEventArgs e) => Guard(() =>
     {
@@ -411,15 +432,15 @@ public partial class MainWindow : Window
         if (!ConfirmText("恢复备份", $"将载入备份中的 {backup.Count} 项模组。点击「应用配置」后写入游戏设置。",
             "载入备份", true)) return;
         order = backup;
-        MarkChanged();
+        Refresh();
     });
     private void ApplyClick(object sender, RoutedEventArgs e) => Guard(() => { ApplyOrder(); SaveSettings(); });
     private void ApplyOrder()
     {
         if (library is null) throw new InvalidOperationException("请先设置 RimWorld 安装目录。");
-        if (!dirty) return;
+        if (!HasPendingChanges) return;
         library.SaveOrder(order);
-        dirty = false;
+        appliedOrder = [.. order];
         Refresh();
     }
     private void Launch(object sender, RoutedEventArgs e) => Guard(() =>

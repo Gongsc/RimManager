@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,6 +11,7 @@ public partial class MainWindow
     private sealed class Settings
     {
         public string Game { get; set; } = "";
+        public string LocalMods { get; set; } = "";
         public string Steam { get; set; } = "";
         public string Config { get; set; } = "";
         public string SteamCmd { get; set; } = "";
@@ -54,7 +56,7 @@ public partial class MainWindow
 
     private bool CanDiscard(Window? owner = null)
     {
-        if (!dirty) return true;
+        if (!HasPendingChanges) return true;
         var dialog = Dialog("加载顺序", 360, owner);
         dialog.ResizeMode = ResizeMode.NoResize;
         var panel = DialogPanel(dialog, out var buttons);
@@ -89,11 +91,18 @@ public partial class MainWindow
         var panel = DialogPanel(dialog, out var buttons);
         var form = new StackPanel();
         panel.Children.Add(form);
-        TextBox AddField(string title, string current, string filter = "")
+        TextBox AddField(string title, string current, string filter = "", Action<string>? openFolder = null)
         {
             form.Children.Add(new TextBlock { Text = title, Margin = new Thickness(0, 7, 0, 3) });
             var line = new DockPanel();
             var input = new TextBox { Text = current, Padding = new Thickness(4) };
+            if (openFolder is not null)
+            {
+                var open = new Button { Content = "打开目录", Margin = new Thickness(6, 0, 0, 0) };
+                DockPanel.SetDock(open, Dock.Right);
+                line.Children.Add(open);
+                open.Click += (_, _) => openFolder(input.Text.Trim());
+            }
             var browse = new Button { Content = "浏览", Margin = new Thickness(6, 0, 0, 0) };
             DockPanel.SetDock(browse, Dock.Right);
             line.Children.Add(browse);
@@ -104,6 +113,7 @@ public partial class MainWindow
                 if (filter.Length == 0)
                 {
                     var picker = new OpenFolderDialog();
+                    if (Directory.Exists(input.Text.Trim())) picker.InitialDirectory = input.Text.Trim();
                     if (picker.ShowDialog(dialog) == true) input.Text = picker.FolderName;
                 }
                 else
@@ -118,6 +128,47 @@ public partial class MainWindow
         var steam = AddField("Steam.exe（留空自动检测）", settings.Steam, "Steam.exe|steam.exe");
         var config = AddField("ModsConfig.xml（留空使用默认位置）", settings.Config, "XML 文件|*.xml");
         var cmd = AddField("SteamCMD.exe（用于下载工坊更新）", settings.SteamCmd, "SteamCMD.exe|steamcmd.exe");
+        string? FindGame(string steamPath, out string? error)
+        {
+            error = null;
+            try { return ModLibrary.FindGame(steamPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                error = $"无法检测 RimWorld：{ex.Message}";
+                return null;
+            }
+        }
+        string? DefaultLocalModsForForm()
+        {
+            var gamePath = game.Text.Trim();
+            if (gamePath.Length == 0)
+            {
+                var steamPath = steam.Text.Trim();
+                gamePath = FindGame(steamPath.Length == 0 ? ModLibrary.FindSteam() : steamPath, out _);
+            }
+            return gamePath is not null && ModLibrary.IsGame(gamePath) ? ModLibrary.DefaultLocalMods(gamePath) : null;
+        }
+        var localMods = AddField("本地模组目录（留空使用游戏目录下的 Mods）", settings.LocalMods, openFolder: path =>
+        {
+            try
+            {
+                if (!Directory.Exists(path) || !Path.IsPathFullyQualified(path))
+                {
+                    var defaultPath = DefaultLocalModsForForm();
+                    if (defaultPath is null || (path.Length > 0 && !ModLibrary.Ids.Equals(path, defaultPath)))
+                    {
+                        MessageBox.Show(dialog, path.Length == 0 ? "请先选择 RimWorld 安装目录或本地模组目录。" : "请选择存在的本地模组目录。");
+                        return;
+                    }
+                    path = Directory.CreateDirectory(defaultPath).FullName;
+                }
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show(dialog, $"无法打开本地模组目录。\n{ex.Message}");
+            }
+        });
         var detectionStatus = new TextBlock { Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed };
         detectionStatus.SetResourceReference(StyleProperty, "Secondary");
@@ -127,13 +178,7 @@ public partial class MainWindow
             var detectedSteam = ModLibrary.FindSteam();
             var steamExists = File.Exists(detectedSteam);
             var steamForGame = steamExists || string.IsNullOrWhiteSpace(steam.Text) ? detectedSteam : steam.Text.Trim();
-            string? detectedGame = null;
-            string? gameError = null;
-            try { detectedGame = ModLibrary.FindGame(steamForGame); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                gameError = $"无法检测 RimWorld：{ex.Message}";
-            }
+            var detectedGame = FindGame(steamForGame, out var gameError);
 
             var defaultConfig = ModLibrary.DefaultConfig;
             var missing = new List<string>();
@@ -146,10 +191,12 @@ public partial class MainWindow
             Fill(steam, steamExists ? detectedSteam : null, "Steam.exe");
             Fill(config, File.Exists(defaultConfig) ? defaultConfig : null, "ModsConfig.xml");
             Fill(cmd, Workshop.FindSteamCmd(), "SteamCMD.exe");
+            var gamePath = game.Text.Trim();
+            Fill(localMods, gamePath.Length > 0 && ModLibrary.IsGame(gamePath) ? ModLibrary.DefaultLocalMods(gamePath) : null, "本地模组目录");
             detectionStatus.Text = missing.Count switch
             {
                 0 => "已填入检测到的路径。",
-                4 => "未检测到任何路径。",
+                5 => "未检测到任何路径。",
                 _ => $"已填入检测到的路径。未检测到：{string.Join("、", missing)}。"
             };
             if (gameError is not null) detectionStatus.Text += $"\n{gameError}";
@@ -163,8 +210,16 @@ public partial class MainWindow
                 MessageBox.Show(dialog, "所选目录中找不到 RimWorld.exe 或 RimWorldWin64.exe。");
                 return;
             }
+            var localModsPath = localMods.Text.Trim();
+            if (localModsPath.Length > 0 && (!Path.IsPathFullyQualified(localModsPath) ||
+                (!Directory.Exists(localModsPath) && !ModLibrary.Ids.Equals(localModsPath, DefaultLocalModsForForm()))))
+            {
+                MessageBox.Show(dialog, "请选择存在的本地模组目录。");
+                return;
+            }
             if (!CanDiscard(dialog)) return;
             settings.Game = game.Text.Trim();
+            settings.LocalMods = localModsPath;
             settings.Steam = steam.Text.Trim();
             settings.Config = config.Text.Trim();
             settings.SteamCmd = cmd.Text.Trim();

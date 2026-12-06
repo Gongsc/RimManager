@@ -14,7 +14,7 @@ internal sealed record Mod(string Id, string Name, string Path, string Source, s
     internal string IconPath { get; init; } = "";
 }
 
-internal sealed class ModLibrary(string game, string steam, string config)
+internal sealed class ModLibrary(string game, string steam, string config, string? localMods)
 {
     internal const string AppId = "294100";
     internal static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
@@ -28,6 +28,8 @@ internal sealed class ModLibrary(string game, string steam, string config)
     internal string Version { get; } = GameVersion(game);
     internal List<string> Messages { get; } = [];
     private byte[]? lastConfig;
+
+    internal static string DefaultLocalMods(string game) => Path.GetFullPath(Path.Combine(game, "Mods"));
 
     internal static string FindSteam() =>
         (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamExe", null) as string)?.Replace('/', '\\')
@@ -102,7 +104,7 @@ internal sealed class ModLibrary(string game, string steam, string config)
             }
         }
         ReadFolder(Path.Combine(Game, "Data"), "官方");
-        ReadFolder(Path.Combine(Game, "Mods"), "本地");
+        ReadFolder(string.IsNullOrWhiteSpace(localMods) ? DefaultLocalMods(Game) : localMods, "本地");
         var libraries = Libraries(Steam).ToList();
         var gameLibrary = Directory.GetParent(Game)?.Parent?.Parent?.FullName;
         if (gameLibrary is not null) libraries.Add(gameLibrary);
